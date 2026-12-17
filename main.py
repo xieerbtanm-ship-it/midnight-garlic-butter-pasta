@@ -2,6 +2,7 @@
 """Write the Midnight Pantry Rescue Recipe Cards entry to /output/entry.txt."""
 
 import os
+import tempfile
 from pathlib import Path
 
 ENTRY = """MIDNIGHT GARLIC BUTTER PASTA (serves 1)
@@ -39,11 +40,36 @@ def validate(text: str) -> None:
         raise ValueError("entry must not have leading or trailing whitespace")
 
 
+def render(text: str) -> bytes:
+    """Validate the card and render it as UTF-8 with one trailing newline."""
+    validate(text)
+    return (text + "\n").encode("utf-8")
+
+
+def write_entry(path: Path, payload: bytes) -> None:
+    """Write atomically so a partial entry is never left behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".entry-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
+    os.chmod(path, 0o644)
+    if path.read_bytes() != payload:
+        raise OSError(f"read-back verification failed for {path}")
+
+
 def main() -> None:
-    validate(ENTRY)
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT_PATH.write_text(ENTRY + "\n", encoding="utf-8", newline="\n")
-    os.chmod(OUTPUT_PATH, 0o644)
+    write_entry(OUTPUT_PATH, render(ENTRY))
 
 
 if __name__ == "__main__":
